@@ -14,6 +14,14 @@ const (
 	Transient
 )
 
+type Acktype int
+
+const (
+	Ack Acktype = iota
+	NackRequeue
+	NackDiscard
+)
+
 func PublishJSON[T any](ch *amqp.Channel, exchange, key string, val T) error {
 	jsonData, _ := json.Marshal(val)
 	publishingStruct := amqp.Publishing{
@@ -34,6 +42,10 @@ func DeclareAndBind(
 		return nil, amqp.Queue{}, err
 	}
 
+	table := amqp.Table{
+		"x-dead-letter-exchange": "peril_dlx",
+	}
+
 	durable := queueType == Durable
 	queue, err := c.QueueDeclare(
 		queueName,
@@ -41,7 +53,7 @@ func DeclareAndBind(
 		!durable, // autoDelete
 		!durable, // exclusive
 		false,    // noWait
-		nil,      // args
+		table,    // args
 	)
 	if err != nil {
 		return nil, amqp.Queue{}, err
@@ -55,7 +67,7 @@ func SubscribeJSON[T any](
 	conn *amqp.Connection,
 	exchange, queueName, key string,
 	queueType SimpleQueueType,
-	handler func(T),
+	handler func(T) Acktype,
 ) error {
 	// 1. Call DeclareAndBind to make sure that the given queue exists and is bound to the exchange
 	c, _, err := DeclareAndBind(conn, exchange, queueName, key, queueType)
@@ -80,10 +92,20 @@ func SubscribeJSON[T any](
 			}
 
 			// 3.2 Call the given handler function with the unmarshaled message
-			handler(body)
+			acktype := handler(body)
 
 			// 3.3 Acknowledge the message with delivery.Ack(false) to remove it from the queue
-			delivery.Ack(false)
+			switch acktype {
+			case Ack:
+				delivery.Ack(false)
+				fmt.Println("acked")
+			case NackRequeue:
+				delivery.Nack(false, true)
+				fmt.Println("nacked, requeue")
+			case NackDiscard:
+				delivery.Nack(false, false)
+				fmt.Println("nacked, no requeue")
+			}
 		}
 	}()
 	return nil

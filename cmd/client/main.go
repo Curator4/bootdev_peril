@@ -60,9 +60,18 @@ func main() {
 		routing.ArmyMovesPrefix+".*",         // 1. Bind to the army_moves.* routing key.
 		pubsub.Transient,                     // 4. Use a transient queue
 		// 5. The handler for new messages should use the GameState's HandleMove method and then print a new > prompt for the user.
-		func(move gamelogic.ArmyMove) {
-			gamestate.HandleMove(move)
+		func(move gamelogic.ArmyMove) pubsub.Acktype {
+			moveOutcome := gamestate.HandleMove(move)
 			fmt.Println(">")
+
+			switch moveOutcome {
+			case gamelogic.MoveOutcomeSamePlayer:
+				return pubsub.NackDiscard
+			case gamelogic.MoveOutComeSafe, gamelogic.MoveOutcomeMakeWar:
+				return pubsub.Ack
+			default:
+				return pubsub.NackDiscard
+			}
 		},
 	)
 
