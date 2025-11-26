@@ -52,6 +52,7 @@ func main() {
 
 	// channels
 	moveChannel, _ := connection.Channel()
+	logChannel, _ := connection.Channel()
 
 	// move subscription
 
@@ -109,17 +110,26 @@ func main() {
 		pubsub.Durable,
 		// warhandler
 		func(rw gamelogic.RecognitionOfWar) pubsub.Acktype {
-			fmt.Printf("WAR MESSAGE RECEIVED! Attacker=%s, Defender=%s\n", rw.Attacker.Username, rw.Defender.Username)
 			defer fmt.Println("> ")
-			outcome, _, _ := gamestate.HandleWar(rw)
-			fmt.Printf("War outcome: %v\n", outcome)
+			outcome, winner, loser := gamestate.HandleWar(rw)
+			var logMessage string
 
 			switch outcome {
 			case gamelogic.WarOutcomeNotInvolved:
 				return pubsub.NackRequeue
 			case gamelogic.WarOutcomeNoUnits:
 				return pubsub.NackDiscard
-			case gamelogic.WarOutcomeOpponentWon, gamelogic.WarOutcomeYouWon, gamelogic.WarOutcomeDraw:
+			case gamelogic.WarOutcomeOpponentWon, gamelogic.WarOutcomeYouWon:
+				logMessage = fmt.Sprintf("%s won a war against %s", winner, loser)
+				if err := pubsub.PublishLog(logChannel, rw.Attacker.Username, logMessage); err != nil {
+					return pubsub.NackRequeue
+				}
+				return pubsub.Ack
+			case gamelogic.WarOutcomeDraw:
+				logMessage = fmt.Sprintf("A war between %s and %s resulted in a draw", winner, loser)
+				if err := pubsub.PublishLog(logChannel, rw.Attacker.Username, logMessage); err != nil {
+					return pubsub.NackRequeue
+				}
 				return pubsub.Ack
 			default:
 				fmt.Println("error resolving war")

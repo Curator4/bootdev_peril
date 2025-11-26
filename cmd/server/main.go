@@ -18,13 +18,44 @@ func main() {
 	gamelogic.PrintServerHelp()
 
 	// open connection
-	connection, _ := amqp.Dial(connectString)
+	connection, err := amqp.Dial(connectString)
+	if err != nil {
+		fmt.Printf("Failed to connect: %v\n", err)
+		return
+	}
 	defer connection.Close()
-	fmt.Print("connection successful")
+	fmt.Println("connection successful")
 
-	rabbitChan, _ := connection.Channel()
+	rabbitChan, err := connection.Channel()
+	if err != nil {
+		fmt.Printf("Failed to create channel: %v\n", err)
+		return
+	}
+
 	key := fmt.Sprintf("%s.*", routing.GameLogSlug)
-	pubsub.DeclareAndBind(connection, routing.ExchangePerilTopic, routing.GameLogSlug, key, pubsub.Durable)
+	err = pubsub.SubscribeGob(
+		connection,
+		routing.ExchangePerilTopic,
+		routing.GameLogSlug,
+		key,
+		pubsub.Durable,
+		func(gl routing.GameLog) pubsub.Acktype {
+			defer fmt.Print("> ")
+			fmt.Printf("Handler called! Received log: %+v\n", gl)
+			err := gamelogic.WriteLog(gl)
+			if err != nil {
+				fmt.Printf("Error writing log: %v\n", err)
+				return pubsub.NackRequeue
+			}
+			fmt.Println("Log written successfully")
+			return pubsub.Ack
+		},
+	)
+	if err != nil {
+		fmt.Printf("Failed to subscribe to game logs: %v\n", err)
+		return
+	}
+	fmt.Println("Successfully subscribed to game_logs queue")
 
 	// infinite loop
 outer:

@@ -1,10 +1,15 @@
 package pubsub
 
 import (
+	"bytes"
 	"context"
+	"encoding/gob"
 	"encoding/json"
 	"fmt"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"time"
+
+	"github.com/bootdotdev/learn-pub-sub-starter/internal/routing"
 )
 
 type SimpleQueueType int
@@ -69,6 +74,74 @@ func SubscribeJSON[T any](
 	queueType SimpleQueueType,
 	handler func(T) Acktype,
 ) error {
+	return subscribe(
+		conn,
+		exchange, queueName, key,
+		queueType,
+		handler,
+		unmarshalJSON,
+	)
+}
+
+func SubscribeGob[T any](
+	conn *amqp.Connection,
+	exchange, queueName, key string,
+	queueType SimpleQueueType,
+	handler func(T) Acktype,
+) error {
+	return subscribe(
+		conn,
+		exchange, queueName, key,
+		queueType,
+		handler,
+		unmarshalGob,
+	)
+}
+
+func PublishGob[T any](ch *amqp.Channel, exchange, key string, val T) error {
+	var buffer bytes.Buffer
+	enc := gob.NewEncoder(&buffer)
+	err := enc.Encode(val)
+	if err != nil {
+		return err
+	}
+
+	publishingStruct := amqp.Publishing{
+		ContentType: "application/gob",
+		Body:        buffer.Bytes(),
+	}
+	err = ch.PublishWithContext(context.Background(), exchange, key, false, false, publishingStruct)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func PublishLog(ch *amqp.Channel, username, message string) error {
+	gl := routing.GameLog{
+		CurrentTime: time.Now(),
+		Message:     message,
+		Username:    username,
+	}
+
+	err := PublishGob(ch, routing.ExchangePerilTopic, routing.GameLogSlug+"."+username, gl)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func subscribe[T any](
+	conn *amqp.Connection,
+	exchange,
+	queueName,
+	key string,
+	queueType SimpleQueueType,
+	handler func(T) Acktype,
+	unmarshaller func([]byte) (T, error),
+) error {
 	// 1. Call DeclareAndBind to make sure that the given queue exists and is bound to the exchange
 	c, _, err := DeclareAndBind(conn, exchange, queueName, key, queueType)
 	if err != nil {
@@ -85,8 +158,7 @@ func SubscribeJSON[T any](
 	go func() {
 		for delivery := range deliveryChan {
 			// 3.1 Unmarshal the body (raw bytes) of each message delivery into the (generic) T type.
-			var body T
-			err := json.Unmarshal(delivery.Body, &body)
+			body, err := unmarshaller(delivery.Body)
 			if err != nil {
 				fmt.Print("failed to unmarshal body")
 			}
@@ -109,4 +181,17 @@ func SubscribeJSON[T any](
 		}
 	}()
 	return nil
+}
+
+func unmarshalJSON[T any](delivery []byte) (T, error) {
+	var body T
+	err := json.Unmarshal(delivery, &body)
+	return body, err
+}
+
+func unmarshalGob[T any](delivery []byte) (T, error) {
+	var body T
+	decoder := gob.NewDecoder(bytes.NewBuffer(delivery))
+	err := decoder.Decode(&body)
+	return body, err
 }
