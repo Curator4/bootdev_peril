@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/client"
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/gamelogic"
@@ -50,6 +51,21 @@ func main() {
 	}
 	fmt.Printf("Queue %s declared and bound successfully\n", queueName)
 
+	// ch4 l4 - routing pattersn
+	// 1. Each game client should subscribe to moves from other players before starting its REPL.
+	pubsub.SubscribeJSON(
+		connection,
+		routing.ExchangePerilTopic,           // 3. Use the peril_topic exchange.
+		routing.ArmyMovesPrefix+"."+username, // 2. Use army_moves.username as the queue name, where username is the name of the player.
+		routing.ArmyMovesPrefix+".*",         // 1. Bind to the army_moves.* routing key.
+		pubsub.Transient,                     // 4. Use a transient queue
+		// 5. The handler for new messages should use the GameState's HandleMove method and then print a new > prompt for the user.
+		func(move gamelogic.ArmyMove) {
+			gamestate.HandleMove(move)
+			fmt.Println(">")
+		},
+	)
+
 	// gameloop
 outer:
 	for {
@@ -62,10 +78,25 @@ outer:
 		case "spawn":
 			gamestate.CommandSpawn(inputs)
 		case "move":
-			move, err := gamestate.CommandMove(inputs)
-			if err != nil {
-				fmt.Printf("move %s %v", move.ToLocation, move.Units)
+			// ch4 l4 - routing patterns
+			// 2. The move command in the REPL should now publish a move.
+			ch, _ := connection.Channel()
+			var units []gamelogic.Unit
+			for _, element := range inputs[2:] {
+				unitNumber, _ := strconv.Atoi(element)
+				units = append(units, gamestate.Player.Units[unitNumber])
 			}
+			pubsub.PublishJSON(
+				ch,
+				routing.ExchangePerilTopic,
+				routing.ArmyMovesPrefix+"."+username,
+				gamelogic.ArmyMove{
+					Player:     gamestate.Player,
+					Units:      units,
+					ToLocation: gamelogic.Location(inputs[1]),
+				},
+			)
+			fmt.Println("move published successfully")
 		case "status":
 			gamestate.CommandStatus()
 		case "help":
