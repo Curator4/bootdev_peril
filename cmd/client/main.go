@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/client"
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/gamelogic"
@@ -174,7 +175,22 @@ outer:
 		case "help":
 			gamelogic.PrintClientHelp()
 		case "spam":
-			fmt.Print("Spamming not allowed yet!")
+			if len(inputs) != 2 {
+				fmt.Println("need exactly 2 args")
+				continue
+			}
+
+			n, err := strconv.Atoi(inputs[1])
+			if err != nil {
+				fmt.Println("argument to spam needs to be an integer")
+				continue
+			}
+
+			for range n {
+				malLog := gamelogic.GetMaliciousLog()
+				pubsub.PublishLog(logChannel, username, malLog)
+			}
+
 		case "quit":
 			gamelogic.PrintQuit()
 			break outer

@@ -6,8 +6,9 @@ import (
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
-	amqp "github.com/rabbitmq/amqp091-go"
 	"time"
+
+	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/routing"
 )
@@ -147,6 +148,7 @@ func subscribe[T any](
 	if err != nil {
 		return err
 	}
+	c.Qos(10, 0, true)
 
 	// 2. Get a new chan of amqp.Delivery structs by using the channel.Consume method.
 	deliveryChan, err := c.Consume(queueName, "", false, false, false, false, nil)
@@ -161,6 +163,8 @@ func subscribe[T any](
 			body, err := unmarshaller(delivery.Body)
 			if err != nil {
 				fmt.Print("failed to unmarshal body")
+				delivery.Nack(false, false)
+				continue
 			}
 
 			// 3.2 Call the given handler function with the unmarshaled message
